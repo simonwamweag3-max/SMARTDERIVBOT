@@ -1,4 +1,5 @@
 import { calculateDigitFrequencies, extractLastDigit } from "./analytics";
+import { createStrategyState, evaluateStrategies, type StrategyName } from "./strategy";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -43,6 +44,13 @@ const MAX_STAKE = Number(process.env.MAX_STAKE || 5);
 const MAX_DAILY_LOSS = Number(process.env.MAX_DAILY_LOSS || 20);
 let sessionPnl = 0;
 let sessionTrades = 0;
+let autoStrategyEnabled: StrategyName[] = [];
+let strategyState = { normal: createStrategyState(), reverse: createStrategyState(), over_under: createStrategyState() };
+let autoStake = 1;
+let autoTakeProfit = 20;
+let autoConsecutiveLossLimit = 3;
+let autoConsecutiveLosses = 0;
+let autoSessionStartPnl = 0;
 
 function emitStatus() { io.emit("worker-status", { connected: ws?.readyState === WebSocket.OPEN, authorized, isVirtual }); }
 function connect(): Promise<void> {
@@ -83,7 +91,7 @@ function connect(): Promise<void> {
           ticks.push(digit); if (ticks.length > 1000) ticks.shift();
           const frequencies = calculateDigitFrequencies(ticks).map(item => item.percentage);
           io.emit("stats", { count: ticks.length, currentDigit: digit, frequencies, market });
-          io.emit("tick", { quote, epoch: data.tick.epoch, digit, market });
+          io.emit("tick", { quote, epoch: data.tick.epoch, digit, market });\n          for (const signal of signals) { io.emit("strategy-signal", signal); void executeStrategySignal(signal); }
         }
       }
       if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract?.is_sold) {
@@ -93,7 +101,7 @@ function connect(): Promise<void> {
           settledContracts.add(contractId);
           openContracts.delete(contractId);
           const profit = Number(p.profit || 0);
-          if (Number.isFinite(profit)) sessionPnl += profit;
+          if (Number.isFinite(profit)) { sessionPnl += profit; if (profit < 0) autoConsecutiveLosses++; else if (profit > 0) autoConsecutiveLosses = 0; }\n          if (sessionPnl - autoSessionStartPnl >= autoTakeProfit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Take-profit target reached." }); }\n          if (autoConsecutiveLosses >= autoConsecutiveLossLimit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Three consecutive losses reached." }); }
           io.emit("trade-settled", { contractId, profit, status: p.status, sessionPnl, sessionTrades });
         }
       }
@@ -191,11 +199,11 @@ app.post("/api/trade", async (req, res) => {
     requireDemo();
     const stake = validStake(req.body?.stake);
     const kind = String(req.body?.kind || "");
-    if (kind !== "DIGITOVER" && kind !== "DIGITUNDER") throw new Error("Only digit Over/Under contracts are supported");
+    if (![ "DIGITOVER", "DIGITUNDER", "DIGITEVEN", "DIGITODD" ].includes(kind)) throw new Error("Unsupported digit contract type");
     const barrier = Number(req.body?.barrier);
-    if (!Number.isInteger(barrier) || barrier < 0 || barrier > 9) throw new Error("Barrier must be a digit from 0 to 9");
+    if ((kind === "DIGITOVER" || kind === "DIGITUNDER") && (!Number.isInteger(barrier) || barrier < 0 || barrier > 9)) throw new Error("Barrier must be a digit from 0 to 9");
     if (sessionTrades >= Number(process.env.MAX_SESSION_TRADES || 50)) throw new Error("Session trade limit reached");
-    const proposal = await send({ proposal: 1, amount: stake, basis: "stake", contract_type: kind, currency, duration: 1, duration_unit: "t", symbol: market, barrier: String(barrier) });
+    const proposal = await send({ proposal: 1, amount: stake, basis: "stake", contract_type: kind, currency, duration: 1, duration_unit: "t", symbol: market, ...(kind === "DIGITOVER" || kind === "DIGITUNDER" ? { barrier: String(barrier) } : {}) });
     const proposalId = proposal.proposal?.id;
     if (!proposalId) throw new Error("Deriv did not return a valid proposal");
     const bought = await send({ buy: proposalId, price: stake });
@@ -212,6 +220,51 @@ app.post("/api/trade", async (req, res) => {
   } catch (error: any) { res.status(400).json({ error: error.message || "Trade failed" }); }
   finally { tradeInProgress = false; }
 });
+async function executeStrategySignal(signal: { strategy: StrategyName; contract: "DIGITEVEN" | "DIGITODD" | "DIGITOVER" | "DIGITUNDER"; barrier?: number; reason: string; digit: number }) {
+  if (!autoStrategyEnabled.includes(signal.strategy) || tradeInProgress) return;
+  try {
+    requireDemo();
+    if (sessionTrades >= Number(process.env.MAX_SESSION_TRADES || 50)) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Session trade limit reached." }); return; }
+    const stake = validStake(autoStake);
+    tradeInProgress = true;
+    const proposalPayload: Record<string, unknown> = { proposal: 1, amount: stake, basis: "stake", contract_type: signal.contract, currency, duration: 1, duration_unit: "t", symbol: market };
+    if (signal.barrier !== undefined) proposalPayload.barrier = String(signal.barrier);
+    const proposal = await send(proposalPayload);
+    const proposalId = proposal.proposal?.id;
+    if (!proposalId) throw new Error("No proposal returned for strategy signal");
+    const bought = await send({ buy: proposalId, price: stake });
+    const contractId = bought.buy?.contract_id;
+    if (!contractId) throw new Error("Deriv did not confirm strategy purchase");
+    openContracts.add(String(contractId)); sessionTrades++;
+    io.emit("strategy-trade", { ...signal, contractId, stake, market, at: Date.now() });
+    try { await send({ proposal_open_contract: 1, contract_id: contractId, subscribe: 1 }); } catch {}
+  } catch (error: any) {
+    io.emit("worker-warning", { message: "Strategy order skipped: " + (error?.message || "unknown error") });
+  } finally { tradeInProgress = false; }
+}
+app.post("/api/strategy/start", (req, res) => {
+  try {
+    requireDemo();
+    const names = Array.isArray(req.body?.strategies) ? req.body.strategies : [];
+    const valid = names.filter((v: unknown): v is StrategyName => v === "normal" || v === "reverse" || v === "over_under");
+    if (!valid.length) throw new Error("Select at least one strategy");
+    autoStrategyEnabled = valid;
+    autoStake = validStake(req.body?.stake ?? 1);
+    autoTakeProfit = Math.max(0.01, Math.min(10000, Number(req.body?.takeProfit ?? 20)));
+    autoConsecutiveLossLimit = 3;
+    autoConsecutiveLosses = 0;
+    autoSessionStartPnl = sessionPnl;
+    strategyState = { normal: createStrategyState(), reverse: createStrategyState(), over_under: createStrategyState() };
+    io.emit("strategy-status", { enabled: true, strategies: autoStrategyEnabled });
+    res.json({ ok: true, enabled: autoStrategyEnabled, stake: autoStake, takeProfit: autoTakeProfit, consecutiveLossLimit: 3 });
+  } catch (error: any) { res.status(400).json({ error: error.message || "Unable to start strategy" }); }
+});
+app.post("/api/strategy/stop", (_req, res) => {
+  autoStrategyEnabled = [];
+  io.emit("strategy-status", { enabled: false, reason: "Stopped by user." });
+  res.json({ ok: true, enabled: false });
+});
+app.get("/api/strategy/status", (_req, res) => res.json({ enabled: autoStrategyEnabled.length > 0, strategies: autoStrategyEnabled, consecutiveLosses: autoConsecutiveLosses, sessionPnl, sessionTrades }));
 app.post("/api/disconnect", (_req, res) => {
   authorized = false; isVirtual = false; derivToken = undefined; balance = null; currency = ""; ticks = [];
   try { ws?.close(); } catch {}
