@@ -18,7 +18,7 @@ export function evaluateStrategies(
   config: StrategyConfig,
   state: Record<StrategyName, StrategyState>,
 ): StrategySignal[] {
-  if (history.length < 100 || !Number.isInteger(digit) || digit < 0 || digit > 9) return [];
+  if (history.length < 1000 || !Number.isInteger(digit) || digit < 0 || digit > 9) return [];
   const counts = Array<number>(10).fill(0);
   for (const d of history) if (d >= 0 && d <= 9) counts[d]++;
   const total = history.length || 1;
