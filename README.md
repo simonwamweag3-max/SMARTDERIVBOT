@@ -8,7 +8,9 @@ A demo-first Deriv Synthetic Indices dashboard with a Next.js web client and an 
 - Worker-owned Deriv WebSocket connection and tick subscription.
 - Rolling last-1,000-tick digit frequency stream (digits 0–9).
 - Deriv API token authorization held in worker memory only.
-- Manual one-tick Digit Over / Digit Under proposal and buy flow.
+- Manual one-tick Digit Over / Digit Under, Even/Odd, Matches/Differs proposal and buy flow.
+- Live D-Circle with a moving latest-digit marker, digit ranking colours, last-1,000-tick frequencies, Even/Odd and Over 4/Under 5 sample shares.
+- Automated demo strategy engines: Normal Even/Odd, Reverse Even/Odd, and Frequency Over 4/Under 5 (third-ranked digit trigger, minimum 1 percentage-point top/second gap).
 - Contract settlement notifications and session P/L counters with duplicate-settlement protection.
 - Automatic demo-session reauthorization and tick/open-contract subscription restoration after WebSocket reconnect.
 - Server-side single-flight trade guard to reduce accidental duplicate purchases.
@@ -22,7 +24,7 @@ A demo-first Deriv Synthetic Indices dashboard with a Next.js web client and an 
 
 This is a **demo deployment candidate**, not a verified production trading system and not financial advice. No strategy can guarantee profit. Keep live trading disabled.
 
-The Over 3 / Under 6 page currently monitors simple digit trigger conditions only; it does not run an automated trading strategy. The DBot page does not execute imported XML/JSON. User accounts, multi-user isolation, durable database storage, worker failover/recovery of open contracts, full market catalogue validation, and automated strategy execution are not included. Do not expose a shared worker to untrusted users.
+The automated strategy engine is implemented as a demo-only first release and requires end-to-end testing against a Deriv demo account before relying on it. The DBot page does not execute imported XML/JSON. User accounts, multi-user isolation, durable database storage, worker failover/recovery of open contracts, and full market catalogue validation are not included. Do not expose a shared worker to untrusted users.
 
 The worker's risk limits and session counters are in-memory controls, not a persistent daily risk ledger. A worker restart resets them, and open-contract recovery is best-effort while the worker process remains alive. The worker is deliberately demo-only: live accounts are rejected even if `ALLOW_REAL_TRADING` is set. Test all contract parameters and settlement handling on a Deriv demo account before any further release.
 
@@ -127,4 +129,4 @@ npm run test
 npm run build
 ```
 
-Do not use live funds with this release. Automated order execution for Over 3 / Under 6, DBot XML/JSON compilation, PostgreSQL persistence, durable risk accounting, multi-user authentication, and full Deriv end-to-end verification remain future work. The Over 3 / Under 6 screen currently computes historical sample shares (digits 4–9 and 0–5) and is informational only; the two groups overlap and are not predictive signals. The worker's digit extraction and frequency calculations have automated unit tests; live Deriv integration and order lifecycle still require demo-account testing.
+Do not use live funds with this release. DBot XML/JSON compilation, PostgreSQL persistence, durable risk accounting, multi-user authentication, and full Deriv end-to-end verification remain future work. The worker's digit extraction and frequency calculations have automated unit tests; live Deriv integration, automated strategy signals, contract parameters, and settlement lifecycle still require demo-account testing.
