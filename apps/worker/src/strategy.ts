@@ -29,12 +29,13 @@ export function evaluateStrategies(
   const dominantDigits = dominantEven ? [0,2,4,6,8] : [1,3,5,7,9];
   const lowDigits = dominantEven ? [1,3,5,7,9] : [0,2,4,6,8];
   const top = rankDigits(pct);
+  const dominantLeadersConfirmed = dominantDigits.includes(top[0]) && dominantDigits.includes(top[1]);
   const signals: StrategySignal[] = [];
 
   for (const name of ["normal", "reverse"] as const) {
     const s = state[name];
     const active = config.enabled.includes(name);
-    if (!active) { s.lowRun = 0; continue; }
+    if (!active || !dominantLeadersConfirmed) { s.lowRun = 0; continue; }
     const lowSide = name === "normal" ? lowDigits : dominantDigits;
     const highSide = name === "normal" ? dominantDigits : lowDigits;
     if (lowSide.includes(digit)) {
