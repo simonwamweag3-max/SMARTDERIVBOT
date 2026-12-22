@@ -254,7 +254,9 @@ app.post("/api/strategy/start", (req, res) => {
     if (!valid.length) throw new Error("Select at least one strategy");
     autoStrategyEnabled = valid;
     autoStake = validStake(req.body?.stake ?? 1);
-    const requestedTakeProfit = Number(req.body?.takeProfit ?? 20);\n    if (!Number.isFinite(requestedTakeProfit) || requestedTakeProfit <= 0) throw new Error("Take profit must be greater than zero");\n    autoTakeProfit = Math.min(10000, requestedTakeProfit);
+    const requestedTakeProfit = Number(req.body?.takeProfit ?? 20);
+    if (!Number.isFinite(requestedTakeProfit) || requestedTakeProfit <= 0) throw new Error("Take profit must be greater than zero");
+    autoTakeProfit = Math.min(10000, requestedTakeProfit);
     autoConsecutiveLossLimit = 3;
     autoConsecutiveLosses = 0;
     autoSessionStartPnl = sessionPnl;
