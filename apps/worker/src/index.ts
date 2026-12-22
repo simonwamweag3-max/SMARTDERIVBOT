@@ -203,11 +203,11 @@ app.post("/api/trade", async (req, res) => {
     requireDemo();
     const stake = validStake(req.body?.stake);
     const kind = String(req.body?.kind || "");
-    if (![ "DIGITOVER", "DIGITUNDER", "DIGITEVEN", "DIGITODD" ].includes(kind)) throw new Error("Unsupported digit contract type");
+    if (![ "DIGITOVER", "DIGITUNDER", "DIGITEVEN", "DIGITODD", "DIGITMATCH", "DIGITDIFF" ].includes(kind)) throw new Error("Unsupported digit contract type");
     const barrier = Number(req.body?.barrier);
-    if ((kind === "DIGITOVER" || kind === "DIGITUNDER") && (!Number.isInteger(barrier) || barrier < 0 || barrier > 9)) throw new Error("Barrier must be a digit from 0 to 9");
+    if ((kind === "DIGITOVER" || kind === "DIGITUNDER" || kind === "DIGITMATCH" || kind === "DIGITDIFF") && (!Number.isInteger(barrier) || barrier < 0 || barrier > 9)) throw new Error("Barrier must be a digit from 0 to 9");
     if (sessionTrades >= Number(process.env.MAX_SESSION_TRADES || 50)) throw new Error("Session trade limit reached");
-    const proposal = await send({ proposal: 1, amount: stake, basis: "stake", contract_type: kind, currency, duration: 1, duration_unit: "t", symbol: market, ...(kind === "DIGITOVER" || kind === "DIGITUNDER" ? { barrier: String(barrier) } : {}) });
+    const proposal = await send({ proposal: 1, amount: stake, basis: "stake", contract_type: kind, currency, duration: 1, duration_unit: "t", symbol: market, ...(kind === "DIGITOVER" || kind === "DIGITUNDER" || kind === "DIGITMATCH" || kind === "DIGITDIFF" ? { barrier: String(barrier) } : {}) });
     const proposalId = proposal.proposal?.id;
     if (!proposalId) throw new Error("Deriv did not return a valid proposal");
     const bought = await send({ buy: proposalId, price: stake });
@@ -254,7 +254,7 @@ app.post("/api/strategy/start", (req, res) => {
     if (!valid.length) throw new Error("Select at least one strategy");
     autoStrategyEnabled = valid;
     autoStake = validStake(req.body?.stake ?? 1);
-    autoTakeProfit = Math.max(0.01, Math.min(10000, Number(req.body?.takeProfit ?? 20)));
+    const requestedTakeProfit = Number(req.body?.takeProfit ?? 20);\n    if (!Number.isFinite(requestedTakeProfit) || requestedTakeProfit <= 0) throw new Error("Take profit must be greater than zero");\n    autoTakeProfit = Math.min(10000, requestedTakeProfit);
     autoConsecutiveLossLimit = 3;
     autoConsecutiveLosses = 0;
     autoSessionStartPnl = sessionPnl;
