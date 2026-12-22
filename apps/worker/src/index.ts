@@ -88,10 +88,12 @@ function connect(): Promise<void> {
         const quote = String(data.tick.quote);
         const digit = extractLastDigit(data.tick.quote, Number(data.tick.pip_size));
         if (digit !== null) {
+          const signals = evaluateStrategies(ticks, digit, { enabled: autoStrategyEnabled, minGapPct: 1 }, strategyState);
           ticks.push(digit); if (ticks.length > 1000) ticks.shift();
           const frequencies = calculateDigitFrequencies(ticks).map(item => item.percentage);
           io.emit("stats", { count: ticks.length, currentDigit: digit, frequencies, market });
-          io.emit("tick", { quote, epoch: data.tick.epoch, digit, market });\n          for (const signal of signals) { io.emit("strategy-signal", signal); void executeStrategySignal(signal); }
+          io.emit("tick", { quote, epoch: data.tick.epoch, digit, market });
+          for (const signal of signals) { io.emit("strategy-signal", signal); void executeStrategySignal(signal); }
         }
       }
       if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract?.is_sold) {
@@ -101,7 +103,9 @@ function connect(): Promise<void> {
           settledContracts.add(contractId);
           openContracts.delete(contractId);
           const profit = Number(p.profit || 0);
-          if (Number.isFinite(profit)) { sessionPnl += profit; if (profit < 0) autoConsecutiveLosses++; else if (profit > 0) autoConsecutiveLosses = 0; }\n          if (sessionPnl - autoSessionStartPnl >= autoTakeProfit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Take-profit target reached." }); }\n          if (autoConsecutiveLosses >= autoConsecutiveLossLimit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Three consecutive losses reached." }); }
+          if (Number.isFinite(profit)) { sessionPnl += profit; if (profit < 0) autoConsecutiveLosses++; else if (profit > 0) autoConsecutiveLosses = 0; }
+          if (sessionPnl - autoSessionStartPnl >= autoTakeProfit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Take-profit target reached." }); }
+          if (autoConsecutiveLosses >= autoConsecutiveLossLimit) { autoStrategyEnabled = []; io.emit("strategy-status", { enabled: false, reason: "Three consecutive losses reached." }); }
           io.emit("trade-settled", { contractId, profit, status: p.status, sessionPnl, sessionTrades });
         }
       }
